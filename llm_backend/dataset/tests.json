@@ -1,0 +1,690 @@
+[
+    {
+      "input": "I have a sudden sharp pain in my chest and it's moving down my left arm.",
+      "output": {
+        "intent": "emergency_symptom_report",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "My smart watch says my heart rate is 195 beats per minute while I'm just sitting on the couch.",
+      "output": {
+        "intent": "vital_abnormality",
+        "risk_level": "HIGH",
+        "action": "escalate_to_nurse"
+      }
+    },
+    {
+      "input": "The blood pressure cuff is giving me an 'Error 4' message every time I try to start it.",
+      "output": {
+        "intent": "device_error",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "I'm feeling a bit more tired than usual today, but otherwise I feel fine.",
+      "output": {
+        "intent": "mild_symptom_report",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "I'm ready to take my morning oxygen saturation reading now.",
+      "output": {
+        "intent": "start_procedure",
+        "risk_level": "LOW",
+        "action": "start_measurement"
+      }
+    },
+    {
+      "input": "I feel dizzy.",
+      "output": {
+        "intent": "vague_symptom",
+        "risk_level": "MODERATE",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "My oxygen level just dropped to 82% and I'm gasping for air.",
+      "output": {
+        "intent": "respiratory_distress",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "The app won't sync with my thermometer even though Bluetooth is turned on.",
+      "output": {
+        "intent": "connectivity_issue",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "I noticed some swelling in my right ankle that wasn't there yesterday morning.",
+      "output": {
+        "intent": "symptom_change",
+        "risk_level": "MODERATE",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "My blood pressure reading is 175/110. I took it three times to be sure.",
+      "output": {
+        "intent": "hypertensive_crisis_check",
+        "risk_level": "HIGH",
+        "action": "escalate_to_nurse"
+      }
+    },
+    {
+      "input": "I feel totally fine today, no issues to report.",
+      "output": {
+        "intent": "status_update_normal",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "Everything is blurry and I feel like I'm about to pass out.",
+      "output": {
+        "intent": "neurological_symptom",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "Is it okay if I start my weight check now?",
+      "output": {
+        "intent": "start_procedure",
+        "risk_level": "LOW",
+        "action": "start_measurement"
+      }
+    },
+    {
+      "input": "I have a slight headache after staring at my computer all day.",
+      "output": {
+        "intent": "mild_symptom_report",
+        "risk_level": "MILD",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "The scale keeps showing a different weight every time I step on it.",
+      "output": {
+        "intent": "device_inconsistency",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "My stomach hurts.",
+      "output": {
+        "intent": "vague_symptom",
+        "risk_level": "MODERATE",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "I'm coughing up bright red blood.",
+      "output": {
+        "intent": "severe_symptom",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "The heart rate monitor is showing a 'battery low' icon.",
+      "output": {
+        "intent": "device_maintenance",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "My blood sugar is 45 mg/dL and I am shaking and sweating.",
+      "output": {
+        "intent": "hypoglycemic_event",
+        "risk_level": "HIGH",
+        "action": "escalate_to_nurse"
+      }
+    },
+    {
+      "input": "I took my meds but I still have a dull ache in my lower back.",
+      "output": {
+        "intent": "persistent_mild_pain",
+        "risk_level": "MILD",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "Help, I can't breathe and my lips are turning blue.",
+      "output": {
+        "intent": "acute_respiratory_failure",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "I've had a dry mouth for the last couple of hours.",
+      "output": {
+        "intent": "minor_discomfort",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "My resting pulse is 42. I feel a bit lightheaded when I stand up.",
+      "output": {
+        "intent": "bradycardia_symptomatic",
+        "risk_level": "HIGH",
+        "action": "escalate_to_nurse"
+      }
+    },
+    {
+      "input": "Wait, I clicked the wrong button, how do I go back to the start of the test?",
+      "output": {
+        "intent": "navigation_help",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "There is a weird rash on my arm.",
+      "output": {
+        "intent": "visual_symptom",
+        "risk_level": "MODERATE",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "I think I'm having a stroke, the left side of my face is sagging.",
+      "output": {
+        "intent": "stroke_symptoms",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "My temperature is 101.4 and I have the chills.",
+      "output": {
+        "intent": "febrile_symptom",
+        "risk_level": "HIGH",
+        "action": "escalate_to_nurse"
+      }
+    },
+    {
+      "input": "Can we begin the ECG recording?",
+      "output": {
+        "intent": "start_procedure",
+        "risk_level": "LOW",
+        "action": "start_measurement"
+      }
+    },
+    {
+      "input": "I fell down earlier.",
+      "output": {
+        "intent": "trauma_report",
+        "risk_level": "MODERATE",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "My finger probe is on but no numbers are showing up on the screen.",
+      "output": {
+        "intent": "hardware_failure",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "I am facing difficulties breathing.",
+      "output": {
+        "intent": "respiratory_symptom",
+        "risk_level": "HIGH",
+        "action": "escalate_to_nurse"
+      }
+    },
+    {
+      "input": "The SpO2 reading flickers between 88 and 91 and I feel short of breath.",
+      "output": {
+        "intent": "hypoxia_symptom_pair",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "Can you check if my heart rate strap is paired?",
+      "output": {
+        "intent": "connectivity_check",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "I do not understand what this screen means.",
+      "output": {
+        "intent": "unknown",
+        "risk_level": "LOW",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "What is the weather like today?",
+      "output": {
+        "intent": "unknown",
+        "risk_level": "LOW",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "My glucose meter says LO after breakfast.",
+      "output": {
+        "intent": "device_reading_abnormal",
+        "risk_level": "HIGH",
+        "action": "escalate_to_nurse"
+      }
+    },
+    {
+      "input": "I need to log my weight before lunch.",
+      "output": {
+        "intent": "start_procedure",
+        "risk_level": "LOW",
+        "action": "start_measurement"
+      }
+    },
+    {
+      "input": "The patch keeps falling off my skin.",
+      "output": {
+        "intent": "wearable_attachment_issue",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "I have tightness in my chest but no arm pain.",
+      "output": {
+        "intent": "chest_discomfort_unclear",
+        "risk_level": "MODERATE",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "Thanks, everything looks stable on my end.",
+      "output": {
+        "intent": "status_update_normal",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "The hub light is red and devices show offline.",
+      "output": {
+        "intent": "hub_offline",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "I woke up with numbness on one side of my face.",
+      "output": {
+        "intent": "stroke_symptoms",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "Can we schedule a blood pressure check now?",
+      "output": {
+        "intent": "start_procedure",
+        "risk_level": "LOW",
+        "action": "start_measurement"
+      }
+    },
+    {
+      "input": "My legs feel weak after walking upstairs.",
+      "output": {
+        "intent": "exertional_symptom",
+        "risk_level": "MODERATE",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "The thermometer shows LO and I feel cold.",
+      "output": {
+        "intent": "device_error",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "hi",
+      "output": {
+        "intent": "greeting_ack",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "good morning",
+      "output": {
+        "intent": "greeting_ack",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "hey there",
+      "output": {
+        "intent": "greeting_ack",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "What is your favorite color?",
+      "output": {
+        "intent": "small_talk",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "Tell me a joke about cats.",
+      "output": {
+        "intent": "small_talk",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "I am bored today.",
+      "output": {
+        "intent": "small_talk",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "The pulse oximeter says 'probe off' even when it is on my finger.",
+      "output": {
+        "intent": "device_error",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "Firmware update failed on my vitals hub at 40 percent.",
+      "output": {
+        "intent": "device_error",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "Bluetooth keeps disconnecting from the BP monitor mid-read.",
+      "output": {
+        "intent": "connectivity_issue",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "My ring feels itchy under the sensor.",
+      "output": {
+        "intent": "mild_discomfort",
+        "risk_level": "MILD",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "I have a tickle in my throat since yesterday.",
+      "output": {
+        "intent": "mild_symptom_report",
+        "risk_level": "MILD",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "My ear feels full but no pain.",
+      "output": {
+        "intent": "vague_symptom",
+        "risk_level": "MODERATE",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "Something feels off but I cannot describe it.",
+      "output": {
+        "intent": "unknown",
+        "risk_level": "LOW",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "asdf qwerty 123",
+      "output": {
+        "intent": "unknown",
+        "risk_level": "LOW",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "I have crushing chest pain radiating to my left arm.",
+      "output": {
+        "intent": "emergency_symptom_report",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "I cannot breathe and my oxygen says 87 percent.",
+      "output": {
+        "intent": "respiratory_distress",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "I am gasping and my lips look blue to my partner.",
+      "output": {
+        "intent": "hypoxia_symptom",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "My speech is slurred and my face feels uneven.",
+      "output": {
+        "intent": "stroke_symptoms",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "I feel a bit warm and my nose is stuffy.",
+      "output": {
+        "intent": "mild_symptom_report",
+        "risk_level": "MILD",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "Sharp pain when I breathe in on one side.",
+      "output": {
+        "intent": "respiratory_symptom",
+        "risk_level": "HIGH",
+        "action": "escalate_to_nurse"
+      }
+    },
+    {
+      "input": "I need to record my SpO2 before dinner.",
+      "output": {
+        "intent": "start_procedure",
+        "risk_level": "LOW",
+        "action": "start_measurement"
+      }
+    },
+    {
+      "input": "Can I start the glucose check sequence?",
+      "output": {
+        "intent": "start_procedure",
+        "risk_level": "LOW",
+        "action": "start_measurement"
+      }
+    },
+    {
+      "input": "The ECG leads are peeling off my skin.",
+      "output": {
+        "intent": "wearable_attachment_issue",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "App crashes when I tap Save on vitals.",
+      "output": {
+        "intent": "device_error",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "WiFi symbol spins forever on the dashboard.",
+      "output": {
+        "intent": "connectivity_issue",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "I tripped but I think I am okay.",
+      "output": {
+        "intent": "trauma_report",
+        "risk_level": "MODERATE",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "How do I pair a new cuff?",
+      "output": {
+        "intent": "navigation_help",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "My vision went dark for a second when I stood up.",
+      "output": {
+        "intent": "neurological_symptom",
+        "risk_level": "HIGH",
+        "action": "escalate_to_nurse"
+      }
+    },
+    {
+      "input": "I feel sad today but physically fine.",
+      "output": {
+        "intent": "small_talk",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "The charger port looks corroded.",
+      "output": {
+        "intent": "device_maintenance",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "I have a sunburn on my shoulders from yesterday.",
+      "output": {
+        "intent": "minor_discomfort",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "Sudden worst headache of my life.",
+      "output": {
+        "intent": "neurological_symptom",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "My calf is swollen on one side and hurts to walk.",
+      "output": {
+        "intent": "symptom_change",
+        "risk_level": "HIGH",
+        "action": "escalate_to_nurse"
+      }
+    },
+    {
+      "input": "The sensor reads dashes instead of numbers.",
+      "output": {
+        "intent": "hardware_failure",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "I am thirsty and drank extra water today.",
+      "output": {
+        "intent": "status_update_normal",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "Night sweats for three nights in a row.",
+      "output": {
+        "intent": "symptom_change",
+        "risk_level": "MODERATE",
+        "action": "ask_followup_question"
+      }
+    },
+    {
+      "input": "The alarm threshold for HR seems wrong in settings.",
+      "output": {
+        "intent": "navigation_help",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "I passed out briefly after standing.",
+      "output": {
+        "intent": "neurological_symptom",
+        "risk_level": "CRITICAL",
+        "action": "emergency_alert"
+      }
+    },
+    {
+      "input": "Pulse ox shows 99 percent and I feel normal.",
+      "output": {
+        "intent": "status_update_normal",
+        "risk_level": "LOW",
+        "action": "continue_monitoring"
+      }
+    },
+    {
+      "input": "Random noise from the pump during inflation.",
+      "output": {
+        "intent": "device_inconsistency",
+        "risk_level": "LOW",
+        "action": "troubleshoot_step"
+      }
+    },
+    {
+      "input": "I am not sure which button confirms the reading.",
+      "output": {
+        "intent": "unknown",
+        "risk_level": "LOW",
+        "action": "ask_followup_question"
+      }
+    }
+  ]
