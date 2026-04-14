@@ -1,0 +1,50 @@
+{
+  "get_oxygen_level": [
+    {"value": 71, "status": "critical"},
+    {"value": 78, "status": "critical"},
+    {"value": 96, "status": "normal"},
+    {"value": 97, "status": "normal"},
+    {"value": 89, "status": "low"},
+    {"value": 91, "status": "low"},
+    {"value": 92, "status": "low"},
+    {"value": 99, "status": "high"},
+    {"value": 100, "status": "high"},
+    {"value": 82, "status": "critical"}
+  ],
+  "get_heart_rate": [
+    {"value": 44, "status": "critical"},
+    {"value": 136, "status": "critical"},
+    {"value": 74, "status": "normal"},
+    {"value": 86, "status": "normal"},
+    {"value": 50, "status": "low"},
+    {"value": 55, "status": "low"},
+    {"value": 104, "status": "high"},
+    {"value": 112, "status": "high"},
+    {"value": 118, "status": "high"},
+    {"value": 58, "status": "low"}
+  ],
+  "get_blood_pressure": [
+    {"systolic": 188, "diastolic": 112, "status": "critical"},
+    {"systolic": 90, "diastolic": 52, "status": "critical"},
+    {"systolic": 117, "diastolic": 76, "status": "normal"},
+    {"systolic": 120, "diastolic": 78, "status": "normal"},
+    {"systolic": 100, "diastolic": 63, "status": "low"},
+    {"systolic": 104, "diastolic": 65, "status": "low"},
+    {"systolic": 146, "diastolic": 94, "status": "high"},
+    {"systolic": 134, "diastolic": 86, "status": "high"},
+    {"systolic": 154, "diastolic": 98, "status": "high"},
+    {"systolic": 128, "diastolic": 82, "status": "high"}
+  ],
+  "get_sugar_level": [
+    {"value": 60, "status": "critical"},
+    {"value": 64, "status": "critical"},
+    {"value": 88, "status": "normal"},
+    {"value": 99, "status": "normal"},
+    {"value": 67, "status": "low"},
+    {"value": 69, "status": "low"},
+    {"value": 142, "status": "high"},
+    {"value": 158, "status": "high"},
+    {"value": 175, "status": "high"},
+    {"value": 265, "status": "critical"}
+  ]
+}
