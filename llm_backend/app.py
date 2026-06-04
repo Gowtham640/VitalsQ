@@ -2,11 +2,15 @@ import json
 import os
 import random
 import re
+import threading
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request
+from langchain_classic.memory import ConversationBufferWindowMemory, ConversationSummaryMemory
+from langchain_community.llms import Ollama
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
 load_dotenv()
 
@@ -23,7 +27,8 @@ with open(os.path.join(_DATASET_DIR, "rpm_synthetic_tools.json"), "r", encoding=
 app = Flask(__name__)
 
 OLLAMA_GENERATE_URL = os.getenv("OLLAMA_GENERATE_URL", "http://localhost:11434/api/generate")
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3")
+# mistral supports native Ollama tool_calls; llama3 does not (falls back to prefetch-all).
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "mistral")
 
 
 def _ollama_base_url() -> str:
@@ -36,6 +41,13 @@ def _ollama_base_url() -> str:
 
 OLLAMA_CHAT_URL = os.getenv("OLLAMA_CHAT_URL", f"{_ollama_base_url()}/api/chat")
 PORT = int(os.getenv("PORT", "5000"))
+
+# Purpose: in-process LangChain session memory (wiped on Flask restart). Impact: multi-turn /chat without a database.
+# k=2 exchanges -> ConversationBufferWindowMemory keeps last 4 messages (k * 2).
+SESSION_BUFFER_WINDOW_K = 2
+_session_lock = threading.Lock()
+_sessions: Dict[str, "_SessionLangChainMemory"] = {}
+_summary_llm: Optional[Ollama] = None
 
 # Keys backed by rpm_synthetic_tools.json (call_nurse is handled in code).
 RPM_VITAL_TOOL_NAMES = ("get_oxygen_level", "get_heart_rate", "get_blood_pressure", "get_sugar_level")
@@ -114,10 +126,15 @@ AGENT_SYSTEM_PROMPT = """You are the assistant layer for a remote patient monito
 You have tools that read the patient's CURRENT device values from the monitoring hub (simulated). You MUST use these tools to obtain readings—never ask the user to manually type SpO2, heart rate, blood pressure, or glucose.
 
 Process:
-1) For any symptom, check-in, or monitoring question, call the relevant vital tools. If unsure which apply, call all four: get_oxygen_level, get_heart_rate, get_blood_pressure, get_sugar_level.
+1) Read the user message and call ONLY the RPM tools that match their concern. Never call all four vitals unless the message clearly involves multiple systems (e.g. full vitals check-in).
+   - Breathing, oxygen, SpO2, cough, lungs -> get_oxygen_level (add get_heart_rate if distress or chest symptoms).
+   - Heart rate, pulse, palpitations, cardiac -> get_heart_rate.
+   - Blood pressure, hypertension, cuff -> get_blood_pressure.
+   - Glucose, sugar, diabetes -> get_sugar_level.
+   - Greetings or unrelated chat -> no vital tools; output JSON only.
 2) Interpret tool results using each payload's "status" field (normal, low, high, critical) together with the user's words.
-3) If the pathway requires urgent human follow-up from a nurse (critical vitals, worsening pattern, or user distress), call call_nurse with a short reason. Do not invent readings; only use tool outputs.
-4) When you are done calling tools, respond with EXACTLY one JSON object and no other text.
+3) call_nurse only when vitals or context warrant nurse escalation—not on every turn.
+4) When finished with needed tool_calls, respond with EXACTLY one JSON object and no other text.
 
 Final JSON keys (all required):
 - "response": 1-4 short friendly sentences for the app user. MUST clearly state the overall monitoring status (e.g. which vitals are normal vs flagged). If call_nurse was used in this turn, you MUST explicitly say that a nurse has been notified or contacted.
@@ -134,6 +151,22 @@ CRITICAL emergency_alert (overrides nurse escalation wording in risk/action):
 - life-threatening symptom patterns from the user (chest pain radiating, stroke-like symptoms, coughing blood, unconsciousness, etc.) -> risk_level CRITICAL and action emergency_alert even if vitals look normal.
 
 Output ONLY valid JSON with all six keys: response, monitoring_status, intent, risk_level, action, confidence.
+"""
+
+# Purpose: one-shot JSON after server-side tools (no multi-turn /api/chat). Impact: faster /chat than native tool loop.
+AGENT_ORCHESTRATED_PROMPT = """You are an RPM monitoring assistant. Hub readings are already provided below—do not invent vitals.
+
+Interpret status fields (normal, low, high, critical) with the user's message. No diagnosis, drugs, or "see a doctor" advice.
+
+Output exactly ONE JSON object with keys: response, monitoring_status, intent, risk_level, action, confidence.
+- response: 2-4 friendly sentences; mention their symptom and what the vitals show.
+- monitoring_status: one line (e.g. "HR: normal (74); BP: high (146/94)").
+- intent: snake_case (e.g. limb_pain_report, cardiac_symptom_check).
+- risk_level: LOW, MILD, MODERATE, HIGH, or CRITICAL.
+- action: continue_monitoring, ask_followup_question, start_measurement, troubleshoot_step, escalate_to_nurse, or emergency_alert.
+- confidence: 0 to 1.
+
+Arm or limb pain without chest radiation: usually MODERATE + ask_followup_question unless vitals are critical.
 """
 
 
@@ -209,19 +242,153 @@ def options_handler():
     return ("", 204)
 
 
-def invoke_rpm_tool(tool_name: str) -> Dict[str, Any]:
-    """Purpose: single entry for synthetic RPM reads and nurse escalation. Impact: HTTP routes and the agent share identical payloads."""
-    if tool_name == "call_nurse":
-        return {
-            "nurse_notified": True,
-            "escalation": "critical",
-            "pathway": "rpm_nurse_escalation",
-            "message": "A nurse has been paged for this patient session.",
-        }
+def _pick_synthetic_reading(tool_name: str) -> Dict[str, Any]:
+    """Purpose: one random row from rpm_synthetic_tools.json for a vital tool. Impact: reproducible schema, varied values."""
     rows = RPM_SYNTHETIC_DATA.get(tool_name)
     if not rows:
         return {"error": "unknown_tool", "tool": tool_name}
-    return dict(random.choice(rows))
+    reading = dict(random.choice(rows))
+    print(f"[rpm_tool] {tool_name} -> {reading}")
+    return reading
+
+
+def get_oxygen_level() -> Dict[str, Any]:
+    """Purpose: SpO2 tool implementation. Impact: agent and HTTP routes share one function per vital."""
+    return _pick_synthetic_reading("get_oxygen_level")
+
+
+def get_heart_rate() -> Dict[str, Any]:
+    return _pick_synthetic_reading("get_heart_rate")
+
+
+def get_blood_pressure() -> Dict[str, Any]:
+    return _pick_synthetic_reading("get_blood_pressure")
+
+
+def get_sugar_level() -> Dict[str, Any]:
+    return _pick_synthetic_reading("get_sugar_level")
+
+
+def call_nurse(reason: str = "") -> Dict[str, Any]:
+    """Purpose: nurse escalation tool. Impact: separate from vitals; optional reason from model arguments."""
+    return {
+        "nurse_notified": True,
+        "escalation": "critical",
+        "pathway": "rpm_nurse_escalation",
+        "message": "A nurse has been paged for this patient session.",
+        "reason": (reason or "").strip() or "RPM pathway escalation",
+    }
+
+
+def _parse_tool_arguments(raw_args: Any) -> Dict[str, Any]:
+    """Purpose: normalize Ollama tool argument payloads. Impact: call_nurse receives reason when provided."""
+    if raw_args is None:
+        return {}
+    if isinstance(raw_args, dict):
+        return raw_args
+    if isinstance(raw_args, str) and raw_args.strip():
+        try:
+            parsed = json.loads(raw_args)
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def execute_rpm_tool(tool_name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Purpose: dispatch to the named RPM tool function. Impact: native tool_calls map 1:1 to Python handlers."""
+    arguments = arguments or {}
+    if tool_name == "get_oxygen_level":
+        return get_oxygen_level()
+    if tool_name == "get_heart_rate":
+        return get_heart_rate()
+    if tool_name == "get_blood_pressure":
+        return get_blood_pressure()
+    if tool_name == "get_sugar_level":
+        return get_sugar_level()
+    if tool_name == "call_nurse":
+        return call_nurse(reason=str(arguments.get("reason") or ""))
+    return {"error": "unknown_tool", "tool": tool_name}
+
+
+def invoke_rpm_tool(tool_name: str) -> Dict[str, Any]:
+    """Purpose: backward-compatible entry for internal HTTP routes. Impact: same payloads as the agent tool loop."""
+    return execute_rpm_tool(tool_name)
+
+
+def _message_indicates_monitoring(text: str) -> bool:
+    """Purpose: detect symptom messages that need vitals even without keyword-specific tools. Impact: avoids empty tools_log."""
+    t = (text or "").lower().strip()
+    if not t or is_greeting_only(text):
+        return False
+    return bool(
+        re.search(
+            r"(pain|hurt|ache|paining|sore|symptom|feel|unwell|dizzy|weak|breath|"
+            r"\barm\b|shoulder|chest|limb|nausea|fever|swelling)",
+            t,
+        )
+    )
+
+
+def _tools_relevant_to_message(text: str) -> List[str]:
+    """Purpose: heuristic tool list when the model cannot use native tools. Impact: fallback avoids prefetching all vitals."""
+    t = (text or "").lower()
+    tools: List[str] = []
+    if re.search(r"(breath|breathing|oxygen|spo2|\bo2\b|saturation|wheez|cough|lung|air hunger)", t):
+        tools.append("get_oxygen_level")
+    if re.search(r"(heart|pulse|palpitat|\bbpm\b|cardiac)", t):
+        tools.append("get_heart_rate")
+    if re.search(r"(blood pressure|hypertension|\bbp\b|cuff|systolic|diastolic)", t):
+        tools.append("get_blood_pressure")
+    if re.search(r"(sugar|glucose|diabetes|hypogly|hypergly)", t):
+        tools.append("get_sugar_level")
+    if re.search(r"(chest\s+pain|chest\s+tight|chest\s+hur)", t):
+        if "get_heart_rate" not in tools:
+            tools.append("get_heart_rate")
+        if "get_blood_pressure" not in tools:
+            tools.append("get_blood_pressure")
+        if "get_oxygen_level" not in tools:
+            tools.append("get_oxygen_level")
+    if re.search(
+        r"(\barm\b|shoulder|limb).{0,48}(pain|ache|hurt|paining|sore)|"
+        r"(pain|ache|hurt|paining|sore).{0,48}(\barm\b|shoulder|limb)",
+        t,
+    ):
+        for vital in ("get_heart_rate", "get_blood_pressure"):
+            if vital not in tools:
+                tools.append(vital)
+    if not tools and re.search(r"(feel|unwell|symptom|dizzy|weak|monitor|not well)", t):
+        tools = ["get_oxygen_level", "get_heart_rate"]
+    if not tools and re.search(r"\b(pain|hurt|ache|paining|sore)\b", t):
+        tools = ["get_heart_rate", "get_blood_pressure"]
+    seen = set()
+    ordered: List[str] = []
+    for name in tools:
+        if name not in seen:
+            seen.add(name)
+            ordered.append(name)
+    return ordered
+
+
+def _resolve_tools_for_message(text: str) -> List[str]:
+    """Purpose: guaranteed tool list for orchestrated /chat. Impact: symptom messages always get relevant vitals before the LLM."""
+    tools = _tools_relevant_to_message(text)
+    if tools:
+        return tools
+    if _message_indicates_monitoring(text):
+        return ["get_heart_rate", "get_blood_pressure"]
+    return []
+
+
+def format_tools_used_payload(tools_log: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Purpose: expose exact synthetic readings in /chat JSON. Impact: clients see tool name plus dataset row used."""
+    payload: List[Dict[str, Any]] = []
+    for entry in tools_log:
+        name = entry.get("tool")
+        if not name:
+            continue
+        payload.append({"tool": name, "reading": entry.get("result")})
+    return payload
 
 
 @app.route("/internal/rpm/tools/<tool_name>", methods=["GET", "POST", "OPTIONS"])
@@ -401,10 +568,13 @@ def finalize_envelope(
     if is_critical_path:
         response = URGENT_MONITORING_REPLY
         confidence = max(confidence, 0.85)
-    elif not intent_norm or intent_norm == "unknown":
+    elif (not intent_norm or intent_norm == "unknown") and not response:
         response = UNKNOWN_INTENT_REPLY
         intent_out = "unknown"
         confidence = min(confidence, 0.55)
+    elif not intent_norm or intent_norm == "unknown":
+        intent_out = "symptom_report"
+        confidence = max(confidence, 0.5)
     elif not response:
         response = "Thanks for sharing that. I can help with monitoring and device steps-tell me a bit more when you can."
 
@@ -440,8 +610,8 @@ def fallback_envelope(message: str = "Temporary issue. Please try again.") -> Di
     }
 
 
-def ollama_generate_custom(prompt: str, temperature: float = 0.2) -> str:
-    """Purpose: single /api/generate call with JSON format. Impact: shared by /evaluate and the no-tools RPM fallback."""
+def ollama_generate_custom(prompt: str, temperature: float = 0.2, num_predict: int = 320) -> str:
+    """Purpose: single /api/generate call with JSON format. Impact: shared by /evaluate and orchestrated /chat."""
     response = requests.post(
         OLLAMA_GENERATE_URL,
         json={
@@ -449,9 +619,9 @@ def ollama_generate_custom(prompt: str, temperature: float = 0.2) -> str:
             "prompt": prompt,
             "stream": False,
             "format": "json",
-            "options": {"temperature": temperature},
+            "options": {"temperature": temperature, "num_predict": num_predict},
         },
-        timeout=120,
+        timeout=90,
     )
     response.raise_for_status()
     payload = response.json()
@@ -460,6 +630,132 @@ def ollama_generate_custom(prompt: str, temperature: float = 0.2) -> str:
 
 def ollama_generate(user_message: str) -> str:
     return ollama_generate_custom(f"{SYSTEM_PROMPT}\n\nUser: {user_message}\n", temperature=0.1)
+
+
+def _get_summary_llm() -> Ollama:
+    """Purpose: LLM for ConversationSummaryMemory. Impact: older turns summarized via LangChain, not custom prompts."""
+    global _summary_llm
+    if _summary_llm is None:
+        _summary_llm = Ollama(
+            model=OLLAMA_MODEL,
+            base_url=_ollama_base_url(),
+            temperature=0.1,
+        )
+    return _summary_llm
+
+
+class _SessionLangChainMemory:
+    """Purpose: pair LangChain buffer window + summary memories per session. Impact: sliding window + summarized history."""
+
+    def __init__(self) -> None:
+        self.buffer_memory = ConversationBufferWindowMemory(
+            k=SESSION_BUFFER_WINDOW_K,
+            memory_key="recent_history",
+            human_prefix="User",
+            ai_prefix="Assistant",
+            return_messages=False,
+        )
+        self.summary_memory = ConversationSummaryMemory(
+            llm=_get_summary_llm(),
+            memory_key="summary_history",
+            human_prefix="User",
+            ai_prefix="Assistant",
+            return_messages=False,
+        )
+        # Purpose: LangChain window slices on read; chat_memory still grows. Impact: summarize each evicted block once.
+        self._promoted_message_count = 0
+
+
+def _normalize_session_id(raw: Any) -> str:
+    """Purpose: stable session key from client body. Impact: isolates conversation threads in memory."""
+    sid = str(raw or "").strip()
+    if not sid:
+        return "default"
+    return sid[:128]
+
+
+def _get_session_memory(session_id: str) -> _SessionLangChainMemory:
+    """Purpose: fetch or create LangChain memories for a session. Impact: state lives in RAM until Flask restarts."""
+    with _session_lock:
+        if session_id not in _sessions:
+            _sessions[session_id] = _SessionLangChainMemory()
+        return _sessions[session_id]
+
+
+def _newly_evicted_buffer_messages(
+    bundle: _SessionLangChainMemory,
+    after_messages: List[BaseMessage],
+) -> List[BaseMessage]:
+    """Purpose: messages that left the k*2 window since last turn. Impact: feeds ConversationSummaryMemory once per message."""
+    max_msgs = SESSION_BUFFER_WINDOW_K * 2
+    promote_up_to = max(0, len(after_messages) - max_msgs)
+    start = bundle._promoted_message_count
+    if promote_up_to <= start:
+        return []
+    bundle._promoted_message_count = promote_up_to
+    return list(after_messages[start:promote_up_to])
+
+
+def _promote_evicted_to_summary(
+    summary_memory: ConversationSummaryMemory,
+    evicted: List[BaseMessage],
+) -> None:
+    """Purpose: push overflow turns into ConversationSummaryMemory. Impact: older context kept as LangChain summary."""
+    i = 0
+    while i < len(evicted):
+        msg = evicted[i]
+        if isinstance(msg, HumanMessage):
+            human = str(msg.content or "").strip()
+            ai = ""
+            if i + 1 < len(evicted) and isinstance(evicted[i + 1], AIMessage):
+                ai = str(evicted[i + 1].content or "").strip()
+                i += 2
+            else:
+                i += 1
+            if human:
+                try:
+                    summary_memory.save_context(
+                        {"input": human},
+                        {"output": ai or "(no assistant reply yet)"},
+                    )
+                except Exception as ex:
+                    print("[session] ConversationSummaryMemory save failed:", str(ex))
+        else:
+            i += 1
+
+
+def build_conversation_context(session_id: str) -> str:
+    """Purpose: text block injected into the agent prompt. Impact: summary + last four messages from LangChain memories."""
+    bundle = _get_session_memory(session_id)
+    parts: List[str] = []
+    summary_vars = bundle.summary_memory.load_memory_variables({})
+    summary_text = (summary_vars.get("summary_history") or "").strip()
+    if summary_text:
+        parts.append(f"Earlier conversation summary:\n{summary_text}")
+    buffer_vars = bundle.buffer_memory.load_memory_variables({})
+    recent_text = (buffer_vars.get("recent_history") or "").strip()
+    if recent_text:
+        parts.append(f"Recent messages (newest last):\n{recent_text}")
+    return "\n\n".join(parts)
+
+
+def record_session_turn(session_id: str, user_message: str, assistant_response: str) -> None:
+    """Purpose: save turn in buffer window; evicted messages go to summary memory. Impact: sliding window + summarization."""
+    bundle = _get_session_memory(session_id)
+    user_text = (user_message or "").strip()
+    assistant_text = (assistant_response or "").strip()
+    if not user_text:
+        return
+    if not assistant_text:
+        assistant_text = "(no assistant reply)"
+    try:
+        bundle.buffer_memory.save_context({"input": user_text}, {"output": assistant_text})
+    except Exception as ex:
+        print("[session] ConversationBufferWindowMemory save failed:", str(ex))
+        return
+    after = list(bundle.buffer_memory.chat_memory.messages)
+    evicted = _newly_evicted_buffer_messages(bundle, after)
+    _promote_evicted_to_summary(bundle.summary_memory, evicted)
 
 
 def monitoring_status_from_tool_log(tools_log: List[Dict[str, Any]]) -> str:
@@ -498,7 +794,7 @@ def ollama_chat(messages: List[Dict[str, Any]], tools: Optional[List[Dict[str, A
     }
     if tools is not None:
         body["tools"] = tools
-    resp = requests.post(OLLAMA_CHAT_URL, json=body, timeout=120)
+    resp = requests.post(OLLAMA_CHAT_URL, json=body, timeout=180)
     resp.raise_for_status()
     return resp.json()
 
@@ -511,20 +807,109 @@ def _ollama_rejects_tools_error(resp: Optional[Any]) -> bool:
     return "does not support tools" in text or "support tools" in text
 
 
-def _run_rpm_agent_generate_fallback(user_message: str) -> Tuple[str, bool, List[Dict[str, Any]]]:
-    """Purpose: when Ollama cannot attach tools (e.g. llama3), still supply random hub readings and JSON output. Impact: /chat works on common default models."""
+def _prefetch_tools_for_message(user_message: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Purpose: run server-side RPM tools before a single LLM call. Impact: tools_used always populated for symptom messages."""
     tools_log: List[Dict[str, Any]] = []
     readings: Dict[str, Any] = {}
-    for name in RPM_VITAL_TOOL_NAMES:
-        row = invoke_rpm_tool(name)
+    for name in _resolve_tools_for_message(user_message):
+        row = execute_rpm_tool(name)
         tools_log.append({"tool": name, "result": row})
         readings[name] = row
+    return tools_log, readings
 
+
+def _conversation_block(conversation_context: str) -> str:
+    """Purpose: prepend session memory to orchestrated prompts. Impact: multi-turn continuity without extra API fields."""
+    ctx = (conversation_context or "").strip()
+    if not ctx:
+        return ""
+    return f"Conversation history (use for context; respond to the latest user message):\n{ctx}\n\n"
+
+
+def _run_rpm_agent_orchestrated(
+    user_message: str, conversation_context: str = ""
+) -> Tuple[str, bool, List[Dict[str, Any]]]:
+    """Purpose: default /chat path—tools on server, one JSON generate call. Impact: avoids 180s multi-turn timeouts."""
+    tools_log, readings = _prefetch_tools_for_message(user_message)
+    history_block = _conversation_block(conversation_context)
+    if not readings:
+        prompt = (
+            f"{AGENT_ORCHESTRATED_PROMPT}\n\n{history_block}"
+            f"No hub readings for this turn.\n\n"
+            f"Latest user message:\n{user_message}\n"
+        )
+    else:
+        prompt = (
+            f"{AGENT_ORCHESTRATED_PROMPT}\n\n{history_block}"
+            f"Hub readings for this turn (use only these values):\n"
+            f"{json.dumps(readings, indent=2)}\n\n"
+            f"Latest user message:\n{user_message}\n"
+        )
+    raw = ollama_generate_custom(prompt, temperature=0.15)
+    nurse_called = False
+    parsed = safe_parse_llm_json(raw)
+    if parsed["ok"] and isinstance(parsed["data"], dict):
+        if normalize_action(parsed["data"].get("action")) == "escalate_to_nurse":
+            nurse_called = True
+            tools_log.append({"tool": "call_nurse", "result": execute_rpm_tool("call_nurse")})
+    return raw, nurse_called, tools_log
+
+
+def _envelope_when_parse_fails(
+    user_message: str,
+    tools_log: List[Dict[str, Any]],
+    critical_hint: Optional[Dict[str, str]],
+    nurse_called: bool,
+) -> Dict[str, Any]:
+    """Purpose: useful /chat body when LLM JSON fails but vitals exist. Impact: no generic 'Hey, are you facing any issue?'."""
+    monitoring_fb = monitoring_status_from_tool_log(tools_log)
+    t = (user_message or "").lower()
+    if re.search(r"\barm\b", t) and re.search(r"(pain|hurt|ache|paining)", t):
+        response = (
+            f"I understand you're having arm discomfort. I pulled your latest device readings: {monitoring_fb}. "
+            "The monitoring program is reviewing these values—tell me if the pain started suddenly or with chest tightness."
+        )
+        intent = "limb_pain_report"
+        risk = "MODERATE"
+        action = "ask_followup_question"
+    else:
+        response = (
+            f"Thanks for sharing that. I checked your monitoring hub: {monitoring_fb}. "
+            "Can you tell me a bit more about when this started?"
+        )
+        intent = "symptom_report"
+        risk = "MODERATE"
+        action = "ask_followup_question"
+    return finalize_envelope(
+        {
+            "response": response,
+            "monitoring_status": monitoring_fb,
+            "intent": intent,
+            "risk_level": risk,
+            "action": action,
+            "confidence": 0.65,
+        },
+        parse_ok=True,
+        critical_hint=critical_hint,
+        nurse_called=nurse_called,
+        monitoring_fallback=monitoring_fb,
+    )
+
+
+def _run_rpm_agent_generate_fallback(user_message: str) -> Tuple[str, bool, List[Dict[str, Any]]]:
+    """Purpose: legacy long-prompt path when native tools unavailable. Impact: still uses _prefetch_tools_for_message."""
+    tools_log, readings = _prefetch_tools_for_message(user_message)
+
+    readings_block = (
+        json.dumps(readings, indent=2)
+        if readings
+        else "No vitals were prefetched for this message (symptom-specific tools were not indicated)."
+    )
     prompt = (
         f"{AGENT_SYSTEM_PROMPT}\n\n"
-        "NOTE: This deployment cannot execute runtime tool calls from the model. The hub already fetched these "
-        "readings (use only this JSON; do not invent other numbers):\n"
-        f"{json.dumps(readings, indent=2)}\n\n"
+        "NOTE: This deployment cannot execute runtime tool calls from the model. The hub prefetched ONLY these "
+        "readings for this turn (use only this JSON; do not invent other numbers):\n"
+        f"{readings_block}\n\n"
         f"User message:\n{user_message}\n\n"
         "Output a single JSON object with the six required keys. "
         "If nurse escalation matches the RPM pathway, set action to escalate_to_nurse, set risk_level appropriately, "
@@ -561,11 +946,19 @@ def _run_rpm_agent_tool_loop(user_message: str) -> Tuple[str, bool, List[Dict[st
             for tc in tool_calls:
                 fn = (tc or {}).get("function") or {}
                 name = (fn.get("name") or "").strip()
-                result = invoke_rpm_tool(name)
+                args = _parse_tool_arguments(fn.get("arguments"))
+                result = execute_rpm_tool(name, args)
                 tools_log.append({"tool": name, "result": result})
                 if name == "call_nurse":
                     nurse_called = True
-                messages.append({"role": "tool", "content": json.dumps(result), "name": name})
+                tool_msg: Dict[str, Any] = {
+                    "role": "tool",
+                    "content": json.dumps(result),
+                    "name": name,
+                }
+                if (tc or {}).get("id"):
+                    tool_msg["tool_call_id"] = tc["id"]
+                messages.append(tool_msg)
             continue
 
         if content:
@@ -575,14 +968,16 @@ def _run_rpm_agent_tool_loop(user_message: str) -> Tuple[str, bool, List[Dict[st
                 required_keys = ("response", "intent", "risk_level", "action", "confidence", "monitoring_status")
                 if isinstance(data, dict) and all(k in data for k in required_keys):
                     has_vitals = any(e.get("tool") in RPM_VITAL_TOOL_NAMES for e in tools_log)
-                    if not has_vitals and step < 6:
+                    suggested = _tools_relevant_to_message(user_message)
+                    needs_vitals = bool(suggested)
+                    if needs_vitals and not has_vitals and step < 6:
+                        hint = ", ".join(suggested)
                         messages.append(
                             {
                                 "role": "user",
                                 "content": (
-                                    "You must first call the RPM tools get_oxygen_level, get_heart_rate, "
-                                    "get_blood_pressure, and get_sugar_level using tool_calls, wait for their "
-                                    "results, then output the final JSON object."
+                                    f"This case needs device readings. Call only the relevant RPM tools "
+                                    f"(suggested: {hint}) via tool_calls, wait for results, then output the final JSON."
                                 ),
                             }
                         )
@@ -606,15 +1001,33 @@ def _run_rpm_agent_tool_loop(user_message: str) -> Tuple[str, bool, List[Dict[st
     return "{}", nurse_called, tools_log
 
 
-def run_rpm_agent(user_message: str) -> Tuple[str, bool, List[Dict[str, Any]]]:
-    """Purpose: prefer native tools; fall back to generate+server vitals if the model cannot use tools. Impact: avoids 400 loops on llama3 and similar."""
+def _use_native_tool_loop() -> bool:
+    """Purpose: opt-in multi-turn Ollama tools (slow on local mistral). Impact: default orchestrated path is fast and reliable."""
+    return os.getenv("OLLAMA_NATIVE_TOOLS", "").strip().lower() in ("1", "true", "yes")
+
+
+def run_rpm_agent(
+    user_message: str, conversation_context: str = ""
+) -> Tuple[str, bool, List[Dict[str, Any]]]:
+    """Purpose: orchestrated tools + one generate call by default; native loop only if OLLAMA_NATIVE_TOOLS=1."""
+    if not _use_native_tool_loop():
+        return _run_rpm_agent_orchestrated(user_message, conversation_context)
     try:
         return _run_rpm_agent_tool_loop(user_message)
     except requests.HTTPError as ex:
         if _ollama_rejects_tools_error(getattr(ex, "response", None)):
-            print("[chat] Ollama reports this model does not support tools; using generate fallback.")
-            return _run_rpm_agent_generate_fallback(user_message)
+            print("[chat] Ollama reports this model does not support tools; using orchestrated path.")
+            return _run_rpm_agent_orchestrated(user_message, conversation_context)
         raise
+    except (requests.Timeout, requests.ReadTimeout):
+        print("[chat] Ollama chat timed out; using orchestrated path.")
+        return _run_rpm_agent_orchestrated(user_message, conversation_context)
+
+
+def _attach_session_id(env: Dict[str, Any], session_id: str) -> Dict[str, Any]:
+    """Purpose: echo session id to clients. Impact: clients can reuse the same key across turns."""
+    env["session_id"] = session_id
+    return env
 
 
 @app.route("/chat", methods=["POST"])
@@ -625,49 +1038,57 @@ def chat():
         if message is None or not str(message).strip():
             return jsonify(fallback_envelope("Please send a message.")), 400
 
+        session_id = _normalize_session_id(body.get("session_id"))
+        conversation_context = build_conversation_context(session_id)
         raw_user = str(message)
         critical_hint = critical_signals_from_user_text(raw_user)
 
         if is_greeting_only(raw_user):
-            return jsonify(
-                {
-                    "response": GREETING_REPLY,
-                    "monitoring_status": "Awaiting details before automated vitals review.",
-                    "intent": "greeting",
-                    "risk_level": "LOW",
-                    "action": "continue_monitoring",
-                    "confidence": 1,
-                    "nurse_called": False,
-                    "tools_used": [],
-                }
-            )
+            env = {
+                "response": GREETING_REPLY,
+                "monitoring_status": "Awaiting details before automated vitals review.",
+                "intent": "greeting",
+                "risk_level": "LOW",
+                "action": "continue_monitoring",
+                "confidence": 1,
+                "nurse_called": False,
+                "tools_used": [],
+            }
+            record_session_turn(session_id, raw_user, env["response"])
+            return jsonify(_attach_session_id(env, session_id)), 200
 
         try:
-            raw_text, nurse_called, tools_log = run_rpm_agent(raw_user)
+            raw_text, nurse_called, tools_log = run_rpm_agent(raw_user, conversation_context)
         except Exception as ex:
             print("[chat] ollama agent:", str(ex))
-            return jsonify(fallback_envelope("Hey, are you facing any issue?")), 200
+            env = fallback_envelope("Hey, are you facing any issue?")
+            record_session_turn(session_id, raw_user, env["response"])
+            return jsonify(_attach_session_id(env, session_id)), 200
 
         monitoring_fb = monitoring_status_from_tool_log(tools_log)
         parsed = safe_parse_llm_json(raw_text)
         if not parsed["ok"]:
-            print("[chat] parse failed:", parsed.get("error"))
-            env = finalize_envelope(
-                {
-                    "intent": "unknown",
-                    "risk_level": "LOW",
-                    "action": "ask_followup_question",
-                    "response": "",
-                    "confidence": 0,
-                    "monitoring_status": monitoring_fb,
-                },
-                parse_ok=False,
-                critical_hint=critical_hint,
-                nurse_called=nurse_called,
-                monitoring_fallback=monitoring_fb,
-            )
-            env["tools_used"] = [entry.get("tool") for entry in tools_log if entry.get("tool")]
-            return jsonify(env), 200
+            print("[chat] parse failed:", parsed.get("error"), "raw:", str(raw_text)[:200])
+            if tools_log:
+                env = _envelope_when_parse_fails(raw_user, tools_log, critical_hint, nurse_called)
+            else:
+                env = finalize_envelope(
+                    {
+                        "intent": "unknown",
+                        "risk_level": "LOW",
+                        "action": "ask_followup_question",
+                        "response": "",
+                        "confidence": 0,
+                        "monitoring_status": monitoring_fb,
+                    },
+                    parse_ok=False,
+                    critical_hint=critical_hint,
+                    nurse_called=nurse_called,
+                    monitoring_fallback=monitoring_fb,
+                )
+            env["tools_used"] = format_tools_used_payload(tools_log)
+            record_session_turn(session_id, raw_user, env["response"])
+            return jsonify(_attach_session_id(env, session_id)), 200
 
         fields = extract_decision_fields(parsed["data"])
         env = finalize_envelope(
@@ -677,8 +1098,9 @@ def chat():
             nurse_called=nurse_called,
             monitoring_fallback=monitoring_fb,
         )
-        env["tools_used"] = [entry.get("tool") for entry in tools_log if entry.get("tool")]
-        return jsonify(env), 200
+        env["tools_used"] = format_tools_used_payload(tools_log)
+        record_session_turn(session_id, raw_user, env["response"])
+        return jsonify(_attach_session_id(env, session_id)), 200
     except Exception as ex:
         print("[chat]", str(ex))
         return jsonify(fallback_envelope("Hey, are you facing any issue?")), 200
@@ -743,5 +1165,5 @@ def evaluate():
 
 
 if __name__ == "__main__":
-    print(f"Server running on port {PORT}")
+    print(f"Server running on port {PORT} (OLLAMA_MODEL={OLLAMA_MODEL})")
     app.run(host="0.0.0.0", port=PORT)

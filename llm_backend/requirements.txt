@@ -1,3 +1,6 @@
 Flask
 requests
 python-dotenv
+langchain
+langchain-community
+langchain-classic
